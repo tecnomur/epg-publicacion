@@ -149,8 +149,22 @@ def main():
     if previous.exists():
         old_ids={c.get("id") for c in ET.fromstring(gzip.decompress(previous.read_bytes())).findall("channel")}
         new_ids={c.get("id") for c in result.findall("channel")}
-        if old_ids-new_ids or len(new_ids)<len(old_ids):
-            raise SystemExit("Protección: se perderían demasiadas asociaciones existentes")
+        # Compare only previously mapped channels still present in the current
+        # playlist. Normal additions/removals must not freeze future guide updates.
+        retained_ids=old_ids.intersection(groups)
+        missing_ids=retained_ids-new_ids
+        removed_ids=old_ids-set(groups)
+        added_ids=new_ids-old_ids
+        print("Control de cobertura:", "anteriores:",len(old_ids),
+              "retirados de la lista:",len(removed_ids),
+              "sin asociación:",len(missing_ids),"nuevos:",len(added_ids))
+        # Tolerate small fluctuations (up to 5%, with a floor of 2 channels).
+        # The existing minimum coverage check still guards against near-empty output.
+        max_loss=max(2,len(retained_ids)*5//100)
+        if len(missing_ids)>max_loss:
+            raise SystemExit("Protección: pérdida superior al margen de seguridad; se conserva la guía anterior")
+        if missing_ids:
+            print("Aviso: pérdida de asociaciones dentro del margen de seguridad")
     result.extend(out)
     Path("output/epg.xml.gz").write_bytes(gzip.compress(ET.tostring(result,encoding="utf-8",xml_declaration=True),mtime=0))
     print("IDs asociados:",len(matched),"pendientes:",len(missing))
