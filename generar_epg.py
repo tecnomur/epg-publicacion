@@ -1,4 +1,4 @@
-import os, re, json, gzip, copy, unicodedata, urllib.request, hashlib
+import os, re, json, gzip, copy, unicodedata, urllib.request, urllib.error, hashlib, time, http.client
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -10,6 +10,24 @@ def download(url):
         data=r.read(100_000_001)
     if len(data)>100_000_000: raise ValueError("Archivo demasiado grande")
     return gzip.decompress(data) if data.startswith(b"\x1f\x8b") else data
+
+def download_playlist(url):
+    # Retry only temporary failures; never log the URL or its credentials.
+    delays = (5, 15, 30)
+    for attempt in range(len(delays) + 1):
+        try:
+            return download(url)
+        except urllib.error.HTTPError as e:
+            if e.code not in (408, 429, 500, 502, 503, 504) or attempt == len(delays):
+                raise
+            reason = f"HTTP {e.code}"
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as e:
+            if attempt == len(delays):
+                raise
+            reason = type(e).__name__
+        delay = delays[attempt]
+        print(f"Descarga IPTV: {reason}; reintento {attempt + 2}/{len(delays) + 1} en {delay}s", flush=True)
+        time.sleep(delay)
 
 def norm(s):
     s=unicodedata.normalize("NFKD",s.casefold())
@@ -78,7 +96,7 @@ def main():
     if not url: raise SystemExit("Falta el secreto M3U_URL")
     if not url.startswith(("https://","http://")): raise SystemExit("M3U_URL debe comenzar por http:// o https://")
     if url.startswith("http://"): print("Aviso: proveedor HTTP sin cifrado")
-    try: rows=list(playlist(download(url)))
+    try: rows=list(playlist(download_playlist(url)))
     except urllib.error.HTTPError as e: raise SystemExit(f"Descarga IPTV: HTTP {e.code}") from None
     except urllib.error.URLError as e: raise SystemExit(f"Descarga IPTV: error de conexión ({type(e.reason).__name__})") from None
     except Exception as e: raise SystemExit(f"Descarga IPTV: {type(e).__name__}") from None
